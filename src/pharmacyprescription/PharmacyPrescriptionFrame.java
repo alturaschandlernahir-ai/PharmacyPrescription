@@ -4,7 +4,21 @@
  */
 package pharmacyprescription;
 
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import javax.swing.BorderFactory;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.table.DefaultTableModel;
 
 /**
@@ -78,6 +92,7 @@ public class PharmacyPrescriptionFrame extends javax.swing.JFrame {
         btnProcess.setText("Process");
 
         btnSearch.setText("Search");
+        btnSearch.addActionListener(this::btnSearchActionPerformed);
 
         tblRecords.setModel(new javax.swing.table.DefaultTableModel(
             new Object [][] {
@@ -176,29 +191,59 @@ public class PharmacyPrescriptionFrame extends javax.swing.JFrame {
         pack();
         setLocationRelativeTo(null);
     }// </editor-fold>//GEN-END:initComponents
-// Validate user inputs before constructing new Prescription model object
+
     private void btnAddActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnAddActionPerformed
-        // TODO add your handling code here:
-        // Execute linear search by ID and display result matching object details
-        // Validate user inputs before constructing new Prescription model object
+        addPrescription();
     }//GEN-LAST:event_btnAddActionPerformed
 
+    private void btnSearchActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnSearchActionPerformed
+        searchPrescription();
+    }//GEN-LAST:event_btnSearchActionPerformed
+
     private void attachEventHandlers() {
-        btnAdd.addActionListener(evt -> addPrescription());
+        // Add and Search are already wired by the form. Process and row open are not.
         btnProcess.addActionListener(evt -> processNextPrescription());
-        btnSearch.addActionListener(evt -> searchPrescription());
+        tblRecords.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent evt) {
+                if (evt.getClickCount() == 2) {
+                    showSelectedPrescription();
+                }
+            }
+        });
     }
 
     private void addPrescription() {
-        String id = tblPrescriptions.getText().trim();
+        String id = txtId.getText().trim();
         String name = txtPatientName.getText().trim();
         String medication = txtMedication.getText().trim();
+        int urgency = parseUrgency();
 
         if (id.isEmpty() || name.isEmpty() || medication.isEmpty()) {
             JOptionPane.showMessageDialog(
                     this,
                     "Please fill in Prescription ID, Patient Name, and Medication.",
                     "Missing Information",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
+        if (!Prescription.isFullName(name)) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Enter the patient's full name (given name and surname).",
+                    "Patient Name",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
+        if (!Prescription.isReadableMedication(medication)) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Enter a readable medication name before adding the prescription.",
+                    "Safety Check",
                     JOptionPane.ERROR_MESSAGE
             );
             return;
@@ -214,7 +259,12 @@ public class PharmacyPrescriptionFrame extends javax.swing.JFrame {
             return;
         }
 
-        Prescription prescription = new Prescription(id, name, medication, parseUrgency());
+        ClinicalForm form = new ClinicalForm(id, name, medication, urgencyLabel(urgency));
+        Prescription prescription = form.collect(this);
+        if (prescription == null) {
+            return;
+        }
+
         if (!queue.enqueue(prescription)) {
             JOptionPane.showMessageDialog(
                     this,
@@ -241,12 +291,7 @@ public class PharmacyPrescriptionFrame extends javax.swing.JFrame {
             return;
         }
 
-        JOptionPane.showMessageDialog(
-                this,
-                "Processed prescription:\n\n" + processed,
-                "Prescription Processed",
-                JOptionPane.INFORMATION_MESSAGE
-        );
+        showPrescriptionSheet("Prescription Processed", processed);
         refreshTable();
     }
 
@@ -273,12 +318,40 @@ public class PharmacyPrescriptionFrame extends javax.swing.JFrame {
             return;
         }
 
-        JOptionPane.showMessageDialog(
-                this,
-                found.toString(),
-                "Prescription Found",
-                JOptionPane.INFORMATION_MESSAGE
-        );
+        showPrescriptionSheet("Prescription Found", found);
+    }
+
+    private void showSelectedPrescription() {
+        int row = tblRecords.getSelectedRow();
+        if (row < 0) {
+            return;
+        }
+        Object value = tblRecords.getValueAt(row, 0);
+        if (value == null) {
+            return;
+        }
+        Prescription found = queue.searchById(value.toString());
+        if (found == null) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "That prescription is no longer in the queue.",
+                    "Not Found",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            refreshTable();
+            return;
+        }
+        showPrescriptionSheet("Prescription Sheet", found);
+    }
+
+    private void showPrescriptionSheet(String title, Prescription prescription) {
+        JTextArea sheet = new JTextArea(prescription.toSheet(), 24, 52);
+        sheet.setEditable(false);
+        sheet.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        sheet.setCaretPosition(0);
+        JScrollPane scroll = new JScrollPane(sheet);
+        scroll.setPreferredSize(new Dimension(560, 420));
+        JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.INFORMATION_MESSAGE);
     }
 /**
  * Refreshes the JTable model to render all active queue elements.
@@ -292,24 +365,11 @@ private void refreshTable() {
         for (int i = 0; i < records.length; i++) {
             Prescription record = records[i];
 
-            String urgencyLabel;
-            switch (record.getUrgencyLevel()) {
-                case 3:
-                    urgencyLabel = "3 - High/Emergency";
-                    break;
-                case 2:
-                    urgencyLabel = "2 - Medium";
-                    break;
-                default:
-                    urgencyLabel = "1 - Low";
-                    break;
-            }
-
             model.addRow(new Object[] {
                 record.getPrescriptionId(),
                 record.getPatientName(),
                 record.getMedication(),
-                urgencyLabel
+                record.getUrgencyLabel()
             });
         }
     }
@@ -317,11 +377,11 @@ private void refreshTable() {
  * Clears all input text components and returns cursor focus to the primary ID field.
  */
     private void clearInputFields() {
-        tblPrescriptions.setText("");
+        txtId.setText("");
         txtPatientName.setText("");
         txtMedication.setText("");
         cmbUrgency.setSelectedIndex(0);
-        tblPrescriptions.requestFocusInWindow();
+        txtId.requestFocusInWindow();
     }
 
     private int parseUrgency() {
@@ -337,6 +397,331 @@ private void refreshTable() {
             return 2;
         }
         return 1;
+    }
+
+    private static String urgencyLabel(int urgency) {
+        if (urgency >= 3) {
+            return "3 - High/Emergency";
+        }
+        if (urgency == 2) {
+            return "2 - Medium";
+        }
+        return "1 - Low";
+    }
+
+    /**
+     * Remaining clinical fields. ID, patient, medication, and urgency come from the main form.
+     */
+    private static final class ClinicalForm {
+        private final String prescriptionId;
+        private final String patientName;
+        private final String medication;
+        private final String urgencyText;
+        private final int urgencyLevel;
+        private final JTextField prescriberName = new JTextField(24);
+        private final JTextField prescriberLicense = new JTextField(24);
+        private final JTextField patientAge = new JTextField(24);
+        private final JComboBox<String> patientSex = new JComboBox<>(new String[] {
+            "Select sex", "Female", "Male", "Other"
+        });
+        private final JTextField patientContact = new JTextField(24);
+        private final JTextField dateWritten = new JTextField(java.time.LocalDate.now().toString(), 24);
+        private final JTextField strength = new JTextField(24);
+        private final JComboBox<String> dosageForm = new JComboBox<>(new String[] {
+            "Tablet", "Capsule", "Liquid", "Suspension", "Injection",
+            "Cream / Ointment", "Inhaler", "Drops", "Other"
+        });
+        private final JTextField quantity = new JTextField(24);
+        private final JTextArea directions = new JTextArea(3, 24);
+        private final JTextField refillInstructions = new JTextField(24);
+        private final JTextField electronicSignature = new JTextField(24);
+        private final JCheckBox signatureVerified = new JCheckBox(
+                "Verified - legally equivalent to a handwritten signature");
+        private final JPanel panel;
+
+        private ClinicalForm(String prescriptionId, String patientName, String medication, String urgencyText) {
+            this.prescriptionId = prescriptionId;
+            this.patientName = patientName;
+            this.medication = medication;
+            this.urgencyText = urgencyText;
+            this.urgencyLevel = urgencyText.startsWith("3") ? 3 : urgencyText.startsWith("2") ? 2 : 1;
+            this.panel = buildPanel();
+        }
+
+        private Prescription collect(java.awt.Component parent) {
+            JScrollPane scroll = new JScrollPane(panel);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.setPreferredSize(new Dimension(560, 460));
+            scroll.getVerticalScrollBar().setUnitIncrement(16);
+
+            while (true) {
+                int choice = JOptionPane.showConfirmDialog(
+                        parent,
+                        scroll,
+                        "Clinical Prescription Details",
+                        JOptionPane.OK_CANCEL_OPTION,
+                        JOptionPane.PLAIN_MESSAGE
+                );
+                if (choice != JOptionPane.OK_OPTION) {
+                    return null;
+                }
+                String error = validate();
+                if (error == null) {
+                    return toPrescription();
+                }
+                JOptionPane.showMessageDialog(parent, error, "Check Prescription", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+
+        private JPanel buildPanel() {
+            JPanel form = new JPanel(new GridBagLayout());
+            form.setBorder(BorderFactory.createEmptyBorder(4, 4, 8, 4));
+            GridBagConstraints gbc = new GridBagConstraints();
+            int row = 0;
+            row = addSection(form, gbc, row, "From the queue form");
+            row = addField(form, gbc, row, "Prescription ID", readOnly(prescriptionId));
+            row = addField(form, gbc, row, "Patient full name", readOnly(patientName));
+            row = addField(form, gbc, row, "Generic name", readOnly(medication));
+            row = addField(form, gbc, row, "Urgency", readOnly(urgencyText));
+            row = addSection(form, gbc, row, "Prescriber");
+            row = addField(form, gbc, row, "Full name", prescriberName);
+            row = addField(form, gbc, row, "License / Reg #", prescriberLicense);
+            row = addSection(form, gbc, row, "Patient");
+            row = addField(form, gbc, row, "Age", patientAge);
+            row = addField(form, gbc, row, "Sex", patientSex);
+            row = addField(form, gbc, row, "Contact", patientContact);
+            row = addSection(form, gbc, row, "Prescription");
+            row = addField(form, gbc, row, "Date written", dateWritten);
+            row = addField(form, gbc, row, "Strength", strength);
+            row = addField(form, gbc, row, "Dosage form", dosageForm);
+            row = addField(form, gbc, row, "Quantity", quantity);
+            directions.setLineWrap(true);
+            directions.setWrapStyleWord(true);
+            JScrollPane directionScroll = new JScrollPane(directions);
+            directionScroll.setPreferredSize(new Dimension(280, 64));
+            row = addField(form, gbc, row, "Directions (Sig)", directionScroll);
+            row = addField(form, gbc, row, "Refill instructions", refillInstructions);
+            row = addSection(form, gbc, row, "Electronic signature");
+            row = addField(form, gbc, row, "Signature name", electronicSignature);
+            gbc.gridx = 1;
+            gbc.gridy = row;
+            gbc.gridwidth = 1;
+            gbc.weightx = 1;
+            gbc.fill = GridBagConstraints.HORIZONTAL;
+            gbc.anchor = GridBagConstraints.LINE_START;
+            gbc.insets = new Insets(4, 8, 8, 8);
+            form.add(signatureVerified, gbc);
+            return form;
+        }
+
+        private String validate() {
+            StringBuilder problems = new StringBuilder();
+            String prescriber = prescriberName.getText().trim();
+            String license = prescriberLicense.getText().trim();
+            String ageText = patientAge.getText().trim();
+            String sex = String.valueOf(patientSex.getSelectedItem());
+            String contact = patientContact.getText().trim();
+            String written = dateWritten.getText().trim();
+            String doseStrength = strength.getText().trim();
+            String amount = quantity.getText().trim();
+            String sig = directions.getText().trim();
+            String refills = refillInstructions.getText().trim();
+            String signature = electronicSignature.getText().trim();
+
+            if (!Prescription.isFullName(prescriber)) {
+                problems.append("- Enter the prescriber's full name.\n");
+            }
+            if (!isLicense(license)) {
+                problems.append("- Enter a readable license or registration number.\n");
+            }
+            if (!isAge(ageText)) {
+                problems.append("- Age must be a whole number from 0 to 120.\n");
+            }
+            if ("Select sex".equals(sex)) {
+                problems.append("- Select the patient's sex.\n");
+            }
+            if (countDigits(contact) < 7) {
+                problems.append("- Enter a contact number with at least 7 digits.\n");
+            }
+            if (!isDate(written)) {
+                problems.append("- Date written must be a real date in YYYY-MM-DD form.\n");
+            }
+            if (!hasDigit(amount)) {
+                problems.append("- Quantity to dispense must include a number.\n");
+            }
+            if (!isRefill(refills)) {
+                problems.append("- Enter refill instructions, such as \"No refills\" or \"2\".\n");
+            }
+            if (!signatureVerified.isSelected() || !signature.equalsIgnoreCase(prescriber)) {
+                problems.append("- Verify the electronic signature and type the prescriber's full name.\n");
+            }
+
+            String safety = Prescription.safetyCheck(medication, doseStrength, sig);
+            if (safety != null) {
+                problems.append('\n').append(safety);
+            }
+            if (problems.length() == 0) {
+                return null;
+            }
+            return "Complete the clinical details before the prescription can be queued:\n\n" + problems;
+        }
+
+        private Prescription toPrescription() {
+            String ageSex = patientAge.getText().trim() + " / " + patientSex.getSelectedItem();
+            return new Prescription(
+                    prescriptionId,
+                    prescriberName.getText().trim(),
+                    prescriberLicense.getText().trim(),
+                    patientName,
+                    ageSex,
+                    patientContact.getText().trim(),
+                    dateWritten.getText().trim(),
+                    medication,
+                    strength.getText().trim(),
+                    String.valueOf(dosageForm.getSelectedItem()),
+                    quantity.getText().trim(),
+                    directions.getText().trim(),
+                    refillInstructions.getText().trim(),
+                    electronicSignature.getText().trim(),
+                    urgencyLevel
+            );
+        }
+    }
+
+    private static int addSection(JPanel panel, GridBagConstraints gbc, int row, String title) {
+        JLabel label = new JLabel(title);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 13f));
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.gridwidth = 2;
+        gbc.weightx = 1;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.LINE_START;
+        gbc.insets = new Insets(12, 8, 4, 8);
+        panel.add(label, gbc);
+        gbc.gridwidth = 1;
+        return row + 1;
+    }
+
+    private static int addField(JPanel panel, GridBagConstraints gbc, int row, String caption, java.awt.Component field) {
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.weightx = 0;
+        gbc.fill = GridBagConstraints.NONE;
+        gbc.anchor = GridBagConstraints.LINE_END;
+        gbc.insets = new Insets(4, 8, 4, 8);
+        panel.add(new JLabel(caption), gbc);
+        gbc.gridx = 1;
+        gbc.weightx = 1;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.LINE_START;
+        panel.add(field, gbc);
+        return row + 1;
+    }
+
+    private static JTextField readOnly(String value) {
+        JTextField field = new JTextField(value, 24);
+        field.setEditable(false);
+        field.setFocusable(false);
+        field.setBackground(new Color(245, 245, 245));
+        return field;
+    }
+
+    private static boolean isLicense(String value) {
+        if (value == null || value.trim().length() < 4) {
+            return false;
+        }
+        String trimmed = value.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isLetterOrDigit(trimmed.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAge(String value) {
+        if (value == null || value.isEmpty() || value.length() > 3) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (!Character.isDigit(value.charAt(i))) {
+                return false;
+            }
+        }
+        int age = Integer.parseInt(value);
+        return age >= 0 && age <= 120;
+    }
+
+    private static boolean isDate(String value) {
+        if (value == null || value.length() != 10 || value.charAt(4) != '-' || value.charAt(7) != '-') {
+            return false;
+        }
+        int year;
+        int month;
+        int day;
+        try {
+            year = Integer.parseInt(value.substring(0, 4));
+            month = Integer.parseInt(value.substring(5, 7));
+            day = Integer.parseInt(value.substring(8, 10));
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        if (year < 1900 || year > 2100 || month < 1 || month > 12) {
+            return false;
+        }
+        int[] days = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        int max = days[month];
+        if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) {
+            max = 29;
+        }
+        return day >= 1 && day <= max;
+    }
+
+    private static boolean isRefill(String value) {
+        if (value == null) {
+            return false;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        boolean digit = false;
+        boolean letter = false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (Character.isDigit(c)) {
+                digit = true;
+            } else if (Character.isLetter(c)) {
+                letter = true;
+            }
+        }
+        return digit || letter;
+    }
+
+    private static boolean hasDigit(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isDigit(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int countDigits(String value) {
+        if (value == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isDigit(value.charAt(i))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
